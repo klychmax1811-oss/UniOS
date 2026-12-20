@@ -681,4 +681,42 @@ jobs:
           path: output/UniOS.apk
           if-no-files-found: error
           retention-days: 30
-          
+
+      - name: Build APK
+        working-directory: UniOS
+        run: |
+          gradle :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Prepare APK
+        run: |
+          mkdir -p output
+          cp UniOS/app/build/outputs/apk/debug/app-debug.apk output/UniOS.apk
+          if [ -d UniOS/themes ]; then
+            cp -r UniOS/themes output/
+          fi
+
+      - name: Upload APK
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: UniOS-v0.2
+          path: output/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Source
+        uses: actions/upload-artifact@v4
+        with:
+          name: UniOS-Source
+          path: |
+            UniOS/app/src/
+            UniOS/app/build.gradle
+            UniOS/build.gradle
+            UniOS/settings.gradle
+            UniOS/gradle.properties
+            UniOS/themes/
+
+      - name: Download Link
+        run: |
+          echo "## UniOS APK" >> "$GITHUB_STEP_SUMMARY"
+          echo "[Скачать приложение](${{ steps.upload.outputs.artifact-url }})" >> "$GITHUB_STEP_SUMMARY"          
