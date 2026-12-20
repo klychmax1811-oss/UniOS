@@ -19,7 +19,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-       - name: Setup Android
+      - name: Setup Android
         uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools'
