@@ -646,7 +646,6 @@ jobs:
 
                  : |
           mkdir -p UniOS/app/src/main/java/com/unios/launcher
-          cd UniOS
 
           cat > settings.gradle <<'E
 # END OF UNIOS 0.3
