@@ -649,3 +649,4 @@ jobs:
           cd UniOS
 
           cat > settings.gradle <<'E
+# END OF UNIOS 0.3
