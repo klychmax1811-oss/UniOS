@@ -664,4 +664,21 @@ jobs:
 
               void settings() {
                   settingsOpen = true;
+          - name: Build APK
+        working-directory: UniOS
+        run: |
+          gradle :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Prepare APK
+        run: |
+          mkdir -p output
+          cp UniOS/app/build/outputs/apk/debug/app-debug.apk output/UniOS.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: UniOS-v0.2
+          path: output/UniOS.apk
+          if-no-files-found: error
+          retention-days: 30
           
