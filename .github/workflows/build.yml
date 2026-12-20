@@ -1,8 +1,8 @@
-name: UniOS APK Builder
+name: UniOS 0.3 APK Builder
 
 on:
-  workflow_dispatch:
   push:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -19,24 +19,23 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android
-        uses: android-actions/setup-android@v3
-        with:
-          packages: 'platform-tools'
-
-      - name: Install Android SDK
-        run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
-          
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Create UniOS project
+      - name: Install Android SDK
         run: |
-          mkdir -p UniOS/app/src/main/java/com/unios/launcher
-          cd UniOS
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "build-tools;34.0.0"
+
+      - name: Create project
+        shell: bash
+        run: |
+          set -eu
+
+          mkdir -p app/src/main/java/com/unios/launcher
+          mkdir -p app/src/main/res/drawable
+          mkdir -p output/themes
 
           cat > settings.gradle <<'EOF'
           pluginManagement {
@@ -65,7 +64,7 @@ jobs:
           EOF
 
           cat > gradle.properties <<'EOF'
-          org.gradle.jvmargs=-Xmx2048m
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
           android.useAndroidX=true
           EOF
 
@@ -82,8 +81,8 @@ jobs:
                   applicationId "com.unios.launcher"
                   minSdk 26
                   targetSdk 34
-                  versionCode 2
-                  versionName "0.2 Beta"
+                  versionCode 3
+                  versionName "0.3 Beta"
               }
 
               compileOptions {
@@ -91,6 +90,28 @@ jobs:
                   targetCompatibility JavaVersion.VERSION_17
               }
           }
+          EOF
+
+          cat > app/src/main/res/drawable/logo.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+
+              <path
+                  android:fillColor="#17142B"
+                  android:pathData="M0,0H108V108H0Z"/>
+
+              <path
+                  android:fillColor="#AB8AFF"
+                  android:pathData="M24,24H40V61Q40,77 54,77Q68,77 68,61V24H84V62Q84,93 54,93Q24,93 24,62Z"/>
+
+              <path
+                  android:fillColor="#FFFFFF"
+                  android:pathData="M47,15H61V29H47Z"/>
+
+          </vector>
           EOF
 
           cat > app/src/main/AndroidManifest.xml <<'EOF'
@@ -106,16 +127,18 @@ jobs:
 
               <application
                   android:label="UniOS"
-                  android:icon="@android:drawable/ic_menu_view"
+                  android:icon="@drawable/logo"
                   android:allowBackup="false"
                   android:hardwareAccelerated="true"
+                  android:supportsRtl="true"
                   android:enableOnBackInvokedCallback="false"
                   android:theme="@android:style/Theme.Material.NoActionBar">
 
                   <activity
                       android:name=".MainActivity"
                       android:exported="true"
-                      android:launchMode="singleTask">
+                      android:launchMode="singleTask"
+                      android:windowSoftInputMode="adjustResize">
 
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN"/>
@@ -129,7 +152,6 @@ jobs:
                       </intent-filter>
 
                   </activity>
-
               </application>
           </manifest>
           EOF
@@ -137,54 +159,62 @@ jobs:
           cat > app/src/main/java/com/unios/launcher/MainActivity.java <<'EOF'
           package com.unios.launcher;
 
-          import android.app.*;
-          import android.os.*;
+          import android.app.Activity;
+          import android.app.AlertDialog;
           import android.content.*;
           import android.content.pm.*;
           import android.graphics.*;
-          import android.graphics.drawable.*;
+          import android.graphics.drawable.GradientDrawable;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.provider.Settings;
+          import android.text.*;
           import android.view.*;
           import android.widget.*;
-          import android.text.*;
-          import android.provider.Settings;
-          import android.net.Uri;
-
-          import java.util.*;
-          import java.io.*;
 
           import org.json.JSONObject;
 
+          import java.io.*;
+          import java.util.*;
+
           public class MainActivity extends Activity {
 
-              SharedPreferences prefs;
-              LinearLayout root;
+              private SharedPreferences prefs;
+              private PackageManager pm;
+              private LinearLayout root;
+              private EditText search;
+              private BaseAdapter adapter;
 
-              int bg;
-              int accent;
-              int foreground;
-              int columns;
+              private int bg;
+              private int accent;
+              private int fg;
+              private int columns;
+              private int iconSize;
+              private String theme;
 
-              String theme;
+              private boolean inSettings = false;
 
-              boolean settingsOpen = false;
+              private final ArrayList<ResolveInfo> apps =
+                  new ArrayList<>();
 
-              ArrayList<ResolveInfo> apps = new ArrayList<>();
-              ArrayList<ResolveInfo> filtered = new ArrayList<>();
+              private final ArrayList<ResolveInfo> visible =
+                  new ArrayList<>();
 
-              PackageManager pm;
-              BaseAdapter adapter;
-              EditText search;
-
-              final String[][] themes = {
-                  {"UniOS", "#121024", "#A98BFF"},
-                  {"ColorOS", "#102C24", "#45E7A3"},
-                  {"HyperOS", "#101B38", "#7399FF"},
-                  {"One UI", "#211D32", "#B9A1FF"},
-                  {"iOS Style", "#123454", "#67B8FF"},
-                  {"OxygenOS", "#25191C", "#FF7777"},
-                  {"Nothing OS", "#090909", "#FF5555"},
-                  {"Pixel UI", "#1B3028", "#AFE9BB"},
-                  {"OriginOS", "#132738", "#78DAFF"}
+              private final String[][] themes = {
+                  {"UniOS", "#141127", "#B39AFF", "#FFFFFF"},
+                  {"ColorOS", "#0C2923", "#53E8AC", "#FFFFFF"},
+                  {"HyperOS", "#101B39", "#8DAAFF", "#FFFFFF"},
+                  {"One UI", "#201B30", "#C1A6FF", "#FFFFFF"},
+                  {"iOS Style", "#123451", "#80D1FF", "#FFFFFF"},
+                  {"Nothing OS", "#050505", "#FF6161", "#FFFFFF"},
+                  {"OxygenOS", "#28171D", "#FF8383", "#FFFFFF"},
+                  {"Pixel UI", "#193026", "#B9F0CA", "#FFFFFF"},
+                  {"OriginOS", "#14283A", "#70D9FF", "#FFFFFF"},
+                  {"Harmony Style", "#18203A", "#95B5FF", "#FFFFFF"},
+                  {"AMOLED", "#000000", "#FFFFFF", "#FFFFFF"},
+                  {"Light", "#F3F4FA", "#7560DF", "#171725"},
+                  {"Ocean", "#05243D", "#60E4FF", "#FFFFFF"},
+                  {"Sunset", "#321C30", "#FFAA87", "#FFFFFF"}
               };
 
               @Override
@@ -201,80 +231,128 @@ jobs:
                   home();
               }
 
-              int dp(int n) {
+              private int dp(int value) {
                   return Math.round(
-                      n * getResources()
+                      value * getResources()
                           .getDisplayMetrics().density
                   );
               }
 
-              void load() {
+              private int color(String value) {
+                  return Color.parseColor(value);
+              }
+
+              private void load() {
                   bg = prefs.getInt(
-                      "bg", Color.parseColor("#121024")
+                      "bg", color("#141127")
                   );
 
                   accent = prefs.getInt(
-                      "accent", Color.parseColor("#A98BFF")
+                      "accent", color("#B39AFF")
                   );
 
-                  foreground = prefs.getInt(
-                      "foreground", Color.WHITE
+                  fg = prefs.getInt(
+                      "fg", Color.WHITE
                   );
 
                   columns = prefs.getInt("columns", 4);
+                  iconSize = prefs.getInt("iconSize", 52);
 
                   theme = prefs.getString(
                       "theme", "UniOS"
                   );
               }
 
-              GradientDrawable shape(
-                  int color, int radius
+              private void toast(String message) {
+                  Toast.makeText(
+                      this, message, Toast.LENGTH_SHORT
+                  ).show();
+              }
+
+              private int alpha(int c, int a) {
+                  return Color.argb(
+                      a,
+                      Color.red(c),
+                      Color.green(c),
+                      Color.blue(c)
+                  );
+              }
+
+              private GradientDrawable rounded(
+                  int c, int radius
               ) {
                   GradientDrawable d =
                       new GradientDrawable();
 
-                  d.setColor(color);
+                  d.setColor(c);
                   d.setCornerRadius(dp(radius));
-
                   return d;
               }
 
-              void screen() {
+              private void screen() {
                   root = new LinearLayout(this);
 
                   root.setOrientation(
                       LinearLayout.VERTICAL
                   );
 
-                  root.setBackgroundColor(bg);
-
                   root.setPadding(
-                      dp(16), dp(12), dp(16), dp(12)
+                      dp(16), dp(10), dp(16), dp(12)
                   );
+
+                  GradientDrawable gradient =
+                      new GradientDrawable(
+                          GradientDrawable.Orientation.TL_BR,
+                          new int[] {
+                              bg,
+                              Color.rgb(
+                                  (Color.red(bg) * 9 +
+                                      Color.red(accent)) / 10,
+                                  (Color.green(bg) * 9 +
+                                      Color.green(accent)) / 10,
+                                  (Color.blue(bg) * 9 +
+                                      Color.blue(accent)) / 10
+                              )
+                          }
+                      );
+
+                  root.setBackground(gradient);
 
                   getWindow().setStatusBarColor(bg);
                   getWindow().setNavigationBarColor(bg);
 
+                  int flags = 0;
+
+                  if (Color.luminance(bg) > 0.5) {
+                      flags =
+                          View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR |
+                          View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                  }
+
+                  getWindow().getDecorView()
+                      .setSystemUiVisibility(flags);
+
                   setContentView(root);
               }
 
-              TextView text(String value, int size) {
+              private TextView text(
+                  String value, int size
+              ) {
                   TextView t = new TextView(this);
 
                   t.setText(value);
-                  t.setTextColor(foreground);
                   t.setTextSize(size);
+                  t.setTextColor(fg);
                   t.setGravity(Gravity.CENTER);
 
                   t.setPadding(
-                      dp(4), dp(5), dp(4), dp(5)
+                      dp(4), dp(6), dp(4), dp(6)
                   );
 
                   return t;
               }
 
-              Button button(
+              private Button button(
                   String title,
                   View.OnClickListener listener
               ) {
@@ -283,28 +361,19 @@ jobs:
                   b.setText(title);
                   b.setAllCaps(false);
                   b.setTextSize(15);
+                  b.setTextColor(fg);
 
-                  int brightness =
-                      (Color.red(accent) * 299
-                      + Color.green(accent) * 587
-                      + Color.blue(accent) * 114)
-                      / 1000;
-
-                  b.setTextColor(
-                      brightness > 145
-                      ? Color.BLACK
-                      : Color.WHITE
+                  b.setBackground(
+                      rounded(alpha(fg, 25), 22)
                   );
-
-                  b.setBackground(shape(accent, 22));
 
                   LinearLayout.LayoutParams lp =
                       new LinearLayout.LayoutParams(
-                          -1, dp(50)
+                          -1, dp(52)
                       );
 
                   lp.setMargins(
-                      0, dp(5), 0, dp(5)
+                      0, dp(4), 0, dp(4)
                   );
 
                   b.setLayoutParams(lp);
@@ -313,24 +382,44 @@ jobs:
                   return b;
               }
 
-              void refreshApps() {
+              private Button primary(
+                  String title,
+                  View.OnClickListener listener
+              ) {
+                  Button b = button(title, listener);
+
+                  b.setBackground(
+                      rounded(accent, 24)
+                  );
+
+                  b.setTextColor(
+                      Color.luminance(accent) > 0.35
+                      ? Color.BLACK
+                      : Color.WHITE
+                  );
+
+                  return b;
+              }
+
+              private void refreshApps() {
                   apps.clear();
 
-                  Intent intent = new Intent(
+                  Intent i = new Intent(
                       Intent.ACTION_MAIN
                   );
 
-                  intent.addCategory(
+                  i.addCategory(
                       Intent.CATEGORY_LAUNCHER
                   );
 
-                  for (ResolveInfo item :
-                      pm.queryIntentActivities(intent, 0)) {
+                  List<ResolveInfo> result =
+                      pm.queryIntentActivities(i, 0);
 
-                      if (!item.activityInfo.packageName
-                          .equals(getPackageName())) {
-
-                          apps.add(item);
+                  for (ResolveInfo r : result) {
+                      if (r.activityInfo != null &&
+                          !r.activityInfo.packageName
+                              .equals(getPackageName())) {
+                          apps.add(r);
                       }
                   }
 
@@ -339,25 +428,26 @@ jobs:
                       new ResolveInfo.DisplayNameComparator(pm)
                   );
 
-                  filter(search == null
-                      ? ""
-                      : search.getText().toString());
+                  filter(
+                      search == null ? "" :
+                      search.getText().toString()
+                  );
               }
 
-              void filter(String query) {
-                  filtered.clear();
+              private void filter(String query) {
+                  visible.clear();
 
                   String q = query.toLowerCase(
                       Locale.ROOT
-                  );
+                  ).trim();
 
-                  for (ResolveInfo app : apps) {
-                      String name = app.loadLabel(pm)
+                  for (ResolveInfo r : apps) {
+                      String name = r.loadLabel(pm)
                           .toString()
                           .toLowerCase(Locale.ROOT);
 
                       if (name.contains(q)) {
-                          filtered.add(app);
+                          visible.add(r);
                       }
                   }
 
@@ -366,18 +456,70 @@ jobs:
                   }
               }
 
-              void home() {
-                  settingsOpen = false;
+              private void launch(ResolveInfo r) {
+                  try {
+                      ActivityInfo a = r.activityInfo;
+
+                      Intent i = new Intent(
+                          Intent.ACTION_MAIN
+                      );
+
+                      i.addCategory(
+                          Intent.CATEGORY_LAUNCHER
+                      );
+
+                      i.setComponent(
+                          new ComponentName(
+                              a.packageName, a.name
+                          )
+                      );
+
+                      i.addFlags(
+                          Intent.FLAG_ACTIVITY_NEW_TASK |
+                          Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+                      );
+
+                      startActivity(i);
+
+                  } catch (Exception e) {
+                      toast("Приложение недоступно");
+                  }
+              }
+
+              private void appInfo(ResolveInfo r) {
+                  try {
+                      Intent i = new Intent(
+                          Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+                      );
+
+                      i.setData(
+                          Uri.parse(
+                              "package:" +
+                              r.activityInfo.packageName
+                          )
+                      );
+
+                      startActivity(i);
+
+                  } catch (Exception e) {
+                      toast("Настройки недоступны");
+                  }
+              }
+
+              private void home() {
+                  inSettings = false;
+                  adapter = null;
                   screen();
 
-                  TextClock clock = new TextClock(this);
+                  TextClock clock =
+                      new TextClock(this);
 
                   clock.setFormat24Hour("HH:mm");
                   clock.setFormat12Hour("hh:mm a");
 
-                  clock.setTextSize(49);
-                  clock.setTextColor(foreground);
                   clock.setGravity(Gravity.CENTER);
+                  clock.setTextSize(52);
+                  clock.setTextColor(fg);
 
                   clock.setTypeface(
                       Typeface.create(
@@ -393,34 +535,31 @@ jobs:
                   date.setFormat24Hour("EEEE, d MMMM");
                   date.setFormat12Hour("EEEE, d MMMM");
 
-                  date.setGravity(Gravity.CENTER);
-                  date.setTextSize(15);
                   date.setTextColor(accent);
+                  date.setGravity(Gravity.CENTER);
+                  date.setTextSize(16);
 
                   root.addView(date);
 
                   TextView title = text(theme, 13);
+
+                  title.setTextColor(alpha(fg, 190));
+
                   root.addView(title);
 
                   search = new EditText(this);
 
                   search.setHint("Поиск приложений");
-                  search.setSingleLine(true);
                   search.setTextSize(15);
-
-                  search.setTextColor(foreground);
+                  search.setSingleLine(true);
+                  search.setTextColor(fg);
 
                   search.setHintTextColor(
-                      (foreground & 0x00FFFFFF)
-                      | 0x99000000
+                      alpha(fg, 150)
                   );
 
                   search.setBackground(
-                      shape(
-                          (foreground & 0x00FFFFFF)
-                          | 0x18000000,
-                          22
-                      )
+                      rounded(alpha(fg, 25), 26)
                   );
 
                   search.setPadding(
@@ -437,8 +576,8 @@ jobs:
                   GridView grid = new GridView(this);
 
                   grid.setNumColumns(columns);
-                  grid.setVerticalSpacing(dp(14));
-                  grid.setHorizontalSpacing(dp(5));
+                  grid.setVerticalSpacing(dp(12));
+                  grid.setHorizontalSpacing(dp(4));
 
                   grid.setPadding(
                       0, dp(16), 0, dp(16)
@@ -450,273 +589,63 @@ jobs:
 
                   adapter = new BaseAdapter() {
 
+                      @Override
                       public int getCount() {
-                          return filtered.size();
+                          return visible.size();
                       }
 
-                      public Object getItem(int p) {
-                          return filtered.get(p);
+                      @Override
+                      public Object getItem(int position) {
+                          return visible.get(position);
                       }
 
-                      public long getItemId(int p) {
-                          return p;
+                      @Override
+                      public long getItemId(int position) {
+                          return position;
                       }
 
+                      @Override
                       public View getView(
-                          int p,
+                          int position,
                           View old,
                           ViewGroup parent
                       ) {
-                          ResolveInfo app = filtered.get(p);
+                          LinearLayout item;
+                          ImageView icon;
+                          TextView label;
 
-                          LinearLayout item =
-                              new LinearLayout(
+                          if (old == null) {
+                              item = new LinearLayout(
                                   MainActivity.this
                               );
 
-                          item.setOrientation(
-                              LinearLayout.VERTICAL
-                          );
+                              item.setOrientation(
+                                  LinearLayout.VERTICAL
+                              );
 
-                          item.setGravity(Gravity.CENTER);
+                              item.setGravity(Gravity.CENTER);
 
-                          ImageView icon =
-                              new ImageView(
+                              icon = new ImageView(
                                   MainActivity.this
                               );
 
-                          icon.setImageDrawable(
-                              app.loadIcon(pm)
-                          );
-
-                          int size =
-                              columns >= 5 ? 44 : 54;
-
-                          item.addView(
-                              icon,
-                              new LinearLayout.LayoutParams(
-                                  dp(size), dp(size)
-                              )
-                          );
-
-                          TextView name = text(
-                              app.loadLabel(pm).toString(),
-                              11
-                          );
-
-                          name.setSingleLine(true);
-
-                          name.setEllipsize(
-                              TextUtils.TruncateAt.END
-                          );
-
-                          item.addView(
-                              name,
-                              new LinearLayout.LayoutParams(
-                                  -1, -2
-                              )
-                          );
-
-                          return item;
-                      }
-                  };
-
-                  grid.setAdapter(adapter);
-
-                  grid.setOnItemClickListener(
-                      (parent, view, p, id) -> {
-
-                          try {
-                              ActivityInfo app =
-                                  filtered.get(p).activityInfo;
-
-                              Intent launch = new Intent(
-                                  Intent.ACTION_MAIN
+                              int size = dp(
+                                  columns >= 5
+                                  ? Math.min(iconSize, 44)
+                                  : iconSize
                               );
 
-                              launch.addCategory(
-                                  Intent.CATEGORY_LAUNCHER
-                              );
-
-                              launch.setComponent(
-                                  new ComponentName(
-                                      app.packageName,
-                                      app.name
+                              item.addView(
+                                  icon,
+                                  new LinearLayout.LayoutParams(
+                                      size, size
                                   )
                               );
 
-                              launch.addFlags(
-                                  Intent.FLAG_ACTIVITY_NEW_TASK
-                                  | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
-                              );
+                              label = text("", 11);
 
-                              startActivity(launch);
+                 : |
+          mkdir -p UniOS/app/src/main/java/com/unios/launcher
+          cd UniOS
 
-                          } catch (Exception e) {
-                              toast("Не удалось открыть приложение");
-                          }
-                      }
-                  );
-
-                  grid.setOnItemLongClickListener(
-                      (parent, view, p, id) -> {
-
-                          try {
-                              String pkg = filtered.get(p)
-                                  .activityInfo.packageName;
-
-                              Intent i = new Intent(
-                                  Settings.ACTION_APPLICATION_DETAILS_SETTINGS
-                              );
-
-                              i.setData(
-                                  Uri.parse("package:" + pkg)
-                              );
-
-                              startActivity(i);
-
-                          } catch (Exception e) {
-                              toast("Настройки недоступны");
-                          }
-
-                          return true;
-                      }
-                  );
-
-                  search.addTextChangedListener(
-                      new TextWatcher() {
-
-                          public void beforeTextChanged(
-                              CharSequence s,
-                              int start,
-                              int count,
-                              int after
-                          ) {}
-
-                          public void onTextChanged(
-                              CharSequence s,
-                              int start,
-                              int before,
-                              int count
-                          ) {
-                              filter(s.toString());
-                          }
-
-                          public void afterTextChanged(
-                              Editable s
-                          ) {}
-                      }
-                  );
-
-                  root.addView(
-                      grid,
-                      new LinearLayout.LayoutParams(
-                          -1, 0, 1f
-                      )
-                  );
-
-                  root.addView(
-                      button(
-                          "⚙ Настройки UniOS",
-                          v -> settings()
-                      )
-                  );
-
-                  root.setFocusableInTouchMode(true);
-                  root.requestFocus();
-              }
-
-              void apply(
-                  String name,
-                  String background,
-                  String primary,
-                  String textColor,
-                  int count
-              ) {
-                  try {
-                      int newBg =
-                          Color.parseColor(background);
-
-                      int newAccent =
-                          Color.parseColor(primary);
-
-                      int newText =
-                          Color.parseColor(textColor);
-
-                      prefs.edit()
-                          .putInt("bg", newBg)
-                          .putInt("accent", newAccent)
-                          .putInt("foreground", newText)
-                          .putString("theme", name)
-                          .putInt(
-                              "columns",
-                              Math.max(3, Math.min(6, count))
-                          )
-                          .apply();
-
-                      load();
-                      home();
-
-                  } catch (Exception e) {
-                      toast("Ошибка оформления");
-                  }
-              }
-
-              void settings() {
-                  settingsOpen = true;
-          - name: Build APK
-        working-directory: UniOS
-        run: |
-          gradle :app:assembleDebug --no-daemon --stacktrace
-
-      - name: Prepare APK
-        run: |
-          mkdir -p output
-          cp UniOS/app/build/outputs/apk/debug/app-debug.apk output/UniOS.apk
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: UniOS-v0.2
-          path: output/UniOS.apk
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Build APK
-        working-directory: UniOS
-        run: |
-          gradle :app:assembleDebug --no-daemon --stacktrace
-
-      - name: Prepare APK
-        run: |
-          mkdir -p output
-          cp UniOS/app/build/outputs/apk/debug/app-debug.apk output/UniOS.apk
-          if [ -d UniOS/themes ]; then
-            cp -r UniOS/themes output/
-          fi
-
-      - name: Upload APK
-        id: upload
-        uses: actions/upload-artifact@v4
-        with:
-          name: UniOS-v0.2
-          path: output/
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Upload Source
-        uses: actions/upload-artifact@v4
-        with:
-          name: UniOS-Source
-          path: |
-            UniOS/app/src/
-            UniOS/app/build.gradle
-            UniOS/build.gradle
-            UniOS/settings.gradle
-            UniOS/gradle.properties
-            UniOS/themes/
-
-      - name: Download Link
-        run: |
-          echo "## UniOS APK" >> "$GITHUB_STEP_SUMMARY"
-          echo "[Скачать приложение](${{ steps.upload.outputs.artifact-url }})" >> "$GITHUB_STEP_SUMMARY"          
+          cat > settings.gradle <<'E
