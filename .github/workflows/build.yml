@@ -1,0 +1,665 @@
+name: UniOS APK Builder
+
+on:
+  workflow_dispatch:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Create UniOS project
+        run: |
+          mkdir -p UniOS/app/src/main/java/com/unios/launcher
+          cd UniOS
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+
+          dependencyResolutionManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+
+          rootProject.name = "UniOS"
+          include ':app'
+          EOF
+
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.7.3' apply false
+          }
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2048m
+          android.useAndroidX=true
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.unios.launcher'
+              compileSdk 35
+
+              defaultConfig {
+                  applicationId "com.unios.launcher"
+                  minSdk 26
+                  targetSdk 34
+                  versionCode 2
+                  versionName "0.2 Beta"
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <queries>
+                  <intent>
+                      <action android:name="android.intent.action.MAIN"/>
+                      <category android:name="android.intent.category.LAUNCHER"/>
+                  </intent>
+              </queries>
+
+              <application
+                  android:label="UniOS"
+                  android:icon="@android:drawable/ic_menu_view"
+                  android:allowBackup="false"
+                  android:hardwareAccelerated="true"
+                  android:enableOnBackInvokedCallback="false"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:launchMode="singleTask">
+
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.HOME"/>
+                          <category android:name="android.intent.category.DEFAULT"/>
+                      </intent-filter>
+
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+
+                  </activity>
+
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/unios/launcher/MainActivity.java <<'EOF'
+          package com.unios.launcher;
+
+          import android.app.*;
+          import android.os.*;
+          import android.content.*;
+          import android.content.pm.*;
+          import android.graphics.*;
+          import android.graphics.drawable.*;
+          import android.view.*;
+          import android.widget.*;
+          import android.text.*;
+          import android.provider.Settings;
+          import android.net.Uri;
+
+          import java.util.*;
+          import java.io.*;
+
+          import org.json.JSONObject;
+
+          public class MainActivity extends Activity {
+
+              SharedPreferences prefs;
+              LinearLayout root;
+
+              int bg;
+              int accent;
+              int foreground;
+              int columns;
+
+              String theme;
+
+              boolean settingsOpen = false;
+
+              ArrayList<ResolveInfo> apps = new ArrayList<>();
+              ArrayList<ResolveInfo> filtered = new ArrayList<>();
+
+              PackageManager pm;
+              BaseAdapter adapter;
+              EditText search;
+
+              final String[][] themes = {
+                  {"UniOS", "#121024", "#A98BFF"},
+                  {"ColorOS", "#102C24", "#45E7A3"},
+                  {"HyperOS", "#101B38", "#7399FF"},
+                  {"One UI", "#211D32", "#B9A1FF"},
+                  {"iOS Style", "#123454", "#67B8FF"},
+                  {"OxygenOS", "#25191C", "#FF7777"},
+                  {"Nothing OS", "#090909", "#FF5555"},
+                  {"Pixel UI", "#1B3028", "#AFE9BB"},
+                  {"OriginOS", "#132738", "#78DAFF"}
+              };
+
+              @Override
+              protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+
+                  prefs = getSharedPreferences(
+                      "UniOS", MODE_PRIVATE
+                  );
+
+                  pm = getPackageManager();
+
+                  load();
+                  home();
+              }
+
+              int dp(int n) {
+                  return Math.round(
+                      n * getResources()
+                          .getDisplayMetrics().density
+                  );
+              }
+
+              void load() {
+                  bg = prefs.getInt(
+                      "bg", Color.parseColor("#121024")
+                  );
+
+                  accent = prefs.getInt(
+                      "accent", Color.parseColor("#A98BFF")
+                  );
+
+                  foreground = prefs.getInt(
+                      "foreground", Color.WHITE
+                  );
+
+                  columns = prefs.getInt("columns", 4);
+
+                  theme = prefs.getString(
+                      "theme", "UniOS"
+                  );
+              }
+
+              GradientDrawable shape(
+                  int color, int radius
+              ) {
+                  GradientDrawable d =
+                      new GradientDrawable();
+
+                  d.setColor(color);
+                  d.setCornerRadius(dp(radius));
+
+                  return d;
+              }
+
+              void screen() {
+                  root = new LinearLayout(this);
+
+                  root.setOrientation(
+                      LinearLayout.VERTICAL
+                  );
+
+                  root.setBackgroundColor(bg);
+
+                  root.setPadding(
+                      dp(16), dp(12), dp(16), dp(12)
+                  );
+
+                  getWindow().setStatusBarColor(bg);
+                  getWindow().setNavigationBarColor(bg);
+
+                  setContentView(root);
+              }
+
+              TextView text(String value, int size) {
+                  TextView t = new TextView(this);
+
+                  t.setText(value);
+                  t.setTextColor(foreground);
+                  t.setTextSize(size);
+                  t.setGravity(Gravity.CENTER);
+
+                  t.setPadding(
+                      dp(4), dp(5), dp(4), dp(5)
+                  );
+
+                  return t;
+              }
+
+              Button button(
+                  String title,
+                  View.OnClickListener listener
+              ) {
+                  Button b = new Button(this);
+
+                  b.setText(title);
+                  b.setAllCaps(false);
+                  b.setTextSize(15);
+
+                  int brightness =
+                      (Color.red(accent) * 299
+                      + Color.green(accent) * 587
+                      + Color.blue(accent) * 114)
+                      / 1000;
+
+                  b.setTextColor(
+                      brightness > 145
+                      ? Color.BLACK
+                      : Color.WHITE
+                  );
+
+                  b.setBackground(shape(accent, 22));
+
+                  LinearLayout.LayoutParams lp =
+                      new LinearLayout.LayoutParams(
+                          -1, dp(50)
+                      );
+
+                  lp.setMargins(
+                      0, dp(5), 0, dp(5)
+                  );
+
+                  b.setLayoutParams(lp);
+                  b.setOnClickListener(listener);
+
+                  return b;
+              }
+
+              void refreshApps() {
+                  apps.clear();
+
+                  Intent intent = new Intent(
+                      Intent.ACTION_MAIN
+                  );
+
+                  intent.addCategory(
+                      Intent.CATEGORY_LAUNCHER
+                  );
+
+                  for (ResolveInfo item :
+                      pm.queryIntentActivities(intent, 0)) {
+
+                      if (!item.activityInfo.packageName
+                          .equals(getPackageName())) {
+
+                          apps.add(item);
+                      }
+                  }
+
+                  Collections.sort(
+                      apps,
+                      new ResolveInfo.DisplayNameComparator(pm)
+                  );
+
+                  filter(search == null
+                      ? ""
+                      : search.getText().toString());
+              }
+
+              void filter(String query) {
+                  filtered.clear();
+
+                  String q = query.toLowerCase(
+                      Locale.ROOT
+                  );
+
+                  for (ResolveInfo app : apps) {
+                      String name = app.loadLabel(pm)
+                          .toString()
+                          .toLowerCase(Locale.ROOT);
+
+                      if (name.contains(q)) {
+                          filtered.add(app);
+                      }
+                  }
+
+                  if (adapter != null) {
+                      adapter.notifyDataSetChanged();
+                  }
+              }
+
+              void home() {
+                  settingsOpen = false;
+                  screen();
+
+                  TextClock clock = new TextClock(this);
+
+                  clock.setFormat24Hour("HH:mm");
+                  clock.setFormat12Hour("hh:mm a");
+
+                  clock.setTextSize(49);
+                  clock.setTextColor(foreground);
+                  clock.setGravity(Gravity.CENTER);
+
+                  clock.setTypeface(
+                      Typeface.create(
+                          "sans-serif-light",
+                          Typeface.NORMAL
+                      )
+                  );
+
+                  root.addView(clock);
+
+                  TextClock date = new TextClock(this);
+
+                  date.setFormat24Hour("EEEE, d MMMM");
+                  date.setFormat12Hour("EEEE, d MMMM");
+
+                  date.setGravity(Gravity.CENTER);
+                  date.setTextSize(15);
+                  date.setTextColor(accent);
+
+                  root.addView(date);
+
+                  TextView title = text(theme, 13);
+                  root.addView(title);
+
+                  search = new EditText(this);
+
+                  search.setHint("Поиск приложений");
+                  search.setSingleLine(true);
+                  search.setTextSize(15);
+
+                  search.setTextColor(foreground);
+
+                  search.setHintTextColor(
+                      (foreground & 0x00FFFFFF)
+                      | 0x99000000
+                  );
+
+                  search.setBackground(
+                      shape(
+                          (foreground & 0x00FFFFFF)
+                          | 0x18000000,
+                          22
+                      )
+                  );
+
+                  search.setPadding(
+                      dp(18), 0, dp(18), 0
+                  );
+
+                  root.addView(
+                      search,
+                      new LinearLayout.LayoutParams(
+                          -1, dp(46)
+                      )
+                  );
+
+                  GridView grid = new GridView(this);
+
+                  grid.setNumColumns(columns);
+                  grid.setVerticalSpacing(dp(14));
+                  grid.setHorizontalSpacing(dp(5));
+
+                  grid.setPadding(
+                      0, dp(16), 0, dp(16)
+                  );
+
+                  grid.setVerticalScrollBarEnabled(false);
+
+                  refreshApps();
+
+                  adapter = new BaseAdapter() {
+
+                      public int getCount() {
+                          return filtered.size();
+                      }
+
+                      public Object getItem(int p) {
+                          return filtered.get(p);
+                      }
+
+                      public long getItemId(int p) {
+                          return p;
+                      }
+
+                      public View getView(
+                          int p,
+                          View old,
+                          ViewGroup parent
+                      ) {
+                          ResolveInfo app = filtered.get(p);
+
+                          LinearLayout item =
+                              new LinearLayout(
+                                  MainActivity.this
+                              );
+
+                          item.setOrientation(
+                              LinearLayout.VERTICAL
+                          );
+
+                          item.setGravity(Gravity.CENTER);
+
+                          ImageView icon =
+                              new ImageView(
+                                  MainActivity.this
+                              );
+
+                          icon.setImageDrawable(
+                              app.loadIcon(pm)
+                          );
+
+                          int size =
+                              columns >= 5 ? 44 : 54;
+
+                          item.addView(
+                              icon,
+                              new LinearLayout.LayoutParams(
+                                  dp(size), dp(size)
+                              )
+                          );
+
+                          TextView name = text(
+                              app.loadLabel(pm).toString(),
+                              11
+                          );
+
+                          name.setSingleLine(true);
+
+                          name.setEllipsize(
+                              TextUtils.TruncateAt.END
+                          );
+
+                          item.addView(
+                              name,
+                              new LinearLayout.LayoutParams(
+                                  -1, -2
+                              )
+                          );
+
+                          return item;
+                      }
+                  };
+
+                  grid.setAdapter(adapter);
+
+                  grid.setOnItemClickListener(
+                      (parent, view, p, id) -> {
+
+                          try {
+                              ActivityInfo app =
+                                  filtered.get(p).activityInfo;
+
+                              Intent launch = new Intent(
+                                  Intent.ACTION_MAIN
+                              );
+
+                              launch.addCategory(
+                                  Intent.CATEGORY_LAUNCHER
+                              );
+
+                              launch.setComponent(
+                                  new ComponentName(
+                                      app.packageName,
+                                      app.name
+                                  )
+                              );
+
+                              launch.addFlags(
+                                  Intent.FLAG_ACTIVITY_NEW_TASK
+                                  | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+                              );
+
+                              startActivity(launch);
+
+                          } catch (Exception e) {
+                              toast("Не удалось открыть приложение");
+                          }
+                      }
+                  );
+
+                  grid.setOnItemLongClickListener(
+                      (parent, view, p, id) -> {
+
+                          try {
+                              String pkg = filtered.get(p)
+                                  .activityInfo.packageName;
+
+                              Intent i = new Intent(
+                                  Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+                              );
+
+                              i.setData(
+                                  Uri.parse("package:" + pkg)
+                              );
+
+                              startActivity(i);
+
+                          } catch (Exception e) {
+                              toast("Настройки недоступны");
+                          }
+
+                          return true;
+                      }
+                  );
+
+                  search.addTextChangedListener(
+                      new TextWatcher() {
+
+                          public void beforeTextChanged(
+                              CharSequence s,
+                              int start,
+                              int count,
+                              int after
+                          ) {}
+
+                          public void onTextChanged(
+                              CharSequence s,
+                              int start,
+                              int before,
+                              int count
+                          ) {
+                              filter(s.toString());
+                          }
+
+                          public void afterTextChanged(
+                              Editable s
+                          ) {}
+                      }
+                  );
+
+                  root.addView(
+                      grid,
+                      new LinearLayout.LayoutParams(
+                          -1, 0, 1f
+                      )
+                  );
+
+                  root.addView(
+                      button(
+                          "⚙ Настройки UniOS",
+                          v -> settings()
+                      )
+                  );
+
+                  root.setFocusableInTouchMode(true);
+                  root.requestFocus();
+              }
+
+              void apply(
+                  String name,
+                  String background,
+                  String primary,
+                  String textColor,
+                  int count
+              ) {
+                  try {
+                      int newBg =
+                          Color.parseColor(background);
+
+                      int newAccent =
+                          Color.parseColor(primary);
+
+                      int newText =
+                          Color.parseColor(textColor);
+
+                      prefs.edit()
+                          .putInt("bg", newBg)
+                          .putInt("accent", newAccent)
+                          .putInt("foreground", newText)
+                          .putString("theme", name)
+                          .putInt(
+                              "columns",
+                              Math.max(3, Math.min(6, count))
+                          )
+                          .apply();
+
+                      load();
+                      home();
+
+                  } catch (Exception e) {
+                      toast("Ошибка оформления");
+                  }
+              }
+
+              void settings() {
+                  settingsOpen = true;
+          
